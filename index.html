@@ -195,10 +195,14 @@ async function reload(){
   CFG.payMonths=j.config.payMonths===''||j.config.payMonths==null?2:n(j.config.payMonths);CFG.payDay=n(j.config.payDay)||10;CFG.dueMonths=j.config.dueMonths===''||j.config.dueMonths==null?1:n(j.config.dueMonths);CFG.warnPt=n(j.config.warnPt)||5;
 }
 async function refresh(){try{await reload();render();toast('最新の状態にしました')}catch(e){toast(e.message)}}
-function fy(p){const E=CFG.fiscalEndMonth||12;const now=new Date();let ey=(now.getMonth()+1<=E)?now.getFullYear():now.getFullYear()+1;if(p==='prev')ey--;if(p==='next')ey++;const s=new Date(ey-1,E,1),e=new Date(ey,E,0);return{s:ymd(s),e:ymd(e),label:`${ey}年${E}月期（${s.getFullYear()}/${s.getMonth()+1}〜${e.getFullYear()}/${e.getMonth()+1}）`}}
-function perOf(s){const E=CFG.fiscalEndMonth||12,[y,m]=siteDate(s).split('-').map(Number);return (m<=E?y:y+1)+'年'+E+'月期'}
+function fy(p){const E=CFG.fiscalEndMonth||12;const now=new Date();let ey=(now.getMonth()+1<=E)?now.getFullYear():now.getFullYear()+1;if(p==='prev')ey--;if(p==='next')ey++;const s=new Date(ey-1,E,1),e=new Date(ey,E,0);return{ey,s:ymd(s),e:ymd(e),label:`${ey}年${E}月期（${s.getFullYear()}/${s.getMonth()+1}〜${e.getFullYear()}/${e.getMonth()+1}）`}}
+function perOf(s){const E=CFG.fiscalEndMonth||12,[y,m]=salesDate(s).split('-').map(Number);return (m<=E?y:y+1)+'年'+E+'月期'}
 function siteDate(s){return s.endDate||s.startDate||(s.created||today())}
-function inP(s){if(F.period==='all')return true;const r=fy(F.period),d=siteDate(s);return d>=r.s&&d<=r.e}
+/* 「今期の売上に入れる」にチェックした現場は、その期の最終日で集計する */
+function salesDate(s){if(s.bookFY){const E=CFG.fiscalEndMonth||12;return ymd(new Date(n(s.bookFY),E,0))}return siteDate(s)}
+function inP(s){if(F.period==='all')return true;const r=fy(F.period),d=salesDate(s);return d>=r.s&&d<=r.e}
+function bookBox(s){const E=CFG.fiscalEndMonth||12,y=s.bookFY?n(s.bookFY):fy('cur').ey;
+  return `<label class="ck" style="margin-top:10px"><input type="checkbox" id="sfBk" ${s.bookFY?'checked':''}>${s.bookFY&&n(s.bookFY)!==fy('cur').ey?`${y}年${E}月期`:`今期（${y}年${E}月期）`}の売上に入れる</label><p class="mut" style="margin:2px 0 0">完成予定が決算月をまたいで来期になる工事でも、チェックを入れるとこの期の売上として集計します。</p>`}
 function inF(s){return(F.cat==='all'||s.category===F.cat)&&inP(s)}
 function budgetAmt(b){return b.fixed?n(b.quote):(b.adjusted!==''&&b.adjusted!=null?n(b.adjusted):n(b.quote))}
 const T=()=>CFG.targetMargin/100;
@@ -269,7 +273,7 @@ function viewHome(){
   <div class="bar"><i style="width:${costPct}%"></i><span class="mk" style="left:${(1-T())*100}%"></span></div>
   <div class="mut" style="position:relative;height:18px"><span style="position:absolute;left:${(1-T())*100}%;transform:translateX(-50%);white-space:nowrap;color:var(--r)">▲ 目安 粗利${CFG.targetMargin}%</span></div>
   ${marginBoxes(T(),a.plan,a.act,'目安粗利率（全体）')}
-  <div class="mut" style="margin-top:4px">売上は完成予定日の期で集計します。実動は届いた請求書から計算しています。工事の途中は請求が出そろっていないので高めに出ます。</div>
+  <div class="mut" style="margin-top:4px">売上は完成予定日の期で集計します（「今期の売上に入れる」にチェックした現場は今期）。実動は届いた請求書から計算しています。工事の途中は請求が出そろっていないので高めに出ます。</div>
   ${F.cat==='all'?catTable():''}</div>`;
   const list=D.sites.filter(s=>(F.cat==='all'||s.category===F.cat)&&(inP(s)||s.status!=='完了')).filter(s=>F.done||s.status!=='完了').sort((x,y)=>(y.startDate||y.created||'').localeCompare(x.startDate||x.created||''));
   h+=`<div class="row sp" style="margin:4px 0 8px"><div class="row"><button class="btn" onclick="siteForm()">＋ 現場を追加</button><button class="btn sub" onclick="calcModal()">粗利計算</button></div><label class="ck"><input type="checkbox" ${F.done?'checked':''} onchange="F.done=this.checked;try{localStorage.setItem('extage_show_done',F.done?'1':'0')}catch(e){};render()">完了も表示</label></div>`;
@@ -283,7 +287,7 @@ function catTable(){
 }
 function siteCard(s){
   const m=M(s);
-  return `<div class="card site" onclick="openSite(${q(s.id)})"><div class="row sp" style="flex-wrap:nowrap"><div><span class="tag">${esc(s.category||'未分類')}</span>${s.status==='完了'?' <span class="tag done">完了</span>':''}${!inP(s)?` <span class="tag done">${perOf(s)}計上</span>`:''}${m.over?' <span class="tag new">予算超過</span>':''}<div class="b" style="margin-top:3px">${esc(s.name)}</div>${s.address?`<div class="mut addr">📍 ${esc(s.address)}</div>`:''}</div>
+  return `<div class="card site" onclick="openSite(${q(s.id)})"><div class="row sp" style="flex-wrap:nowrap"><div><span class="tag">${esc(s.category||'未分類')}</span>${s.status==='完了'?' <span class="tag done">完了</span>':''}${!inP(s)?` <span class="tag done">${perOf(s)}計上</span>`:s.bookFY?` <span class="tag ok">${perOf(s)}に計上</span>`:''}${m.over?' <span class="tag new">予算超過</span>':''}<div class="b" style="margin-top:3px">${esc(s.name)}</div>${s.address?`<div class="mut addr">📍 ${esc(s.address)}</div>`:''}</div>
   <div style="text-align:right"><div class="big ${col(m.act,m.target)}">${pct(m.act)}</div><div class="mut">実動粗利率</div></div></div>
   <div class="mut">売上 ${yen(m.sales)}・目安 ${pct(m.target)}・予定 ${pct(m.plan)}</div>
   <div class="mut">${s.client?esc(s.client)+'様・':''}担当 ${esc(s.manager||'未定')}${s.sales?'・紹介 '+esc(s.sales):''}・工期 ${sd(s.startDate)}〜${sd(s.endDate)}</div>${payLine(s,m)}</div>`;
@@ -381,11 +385,11 @@ function openPerson(name){V.site=null;V.tab='person';V.pmode='staff';V.client=nu
 function viewSite(){
   const s=D.sites.find(x=>x.id===V.site);if(!s){V.site=null;return viewHome()}
   const m=M(s);
-  const st=[['gai','概要'],['cinv','請求・入金'],['bud','実行予算'],['est','見積・契約'],['bill','下請請求'],['rep','日報'],['out','外注']];
+  const st=[['gai','概要'],['cinv','請求・入金'],['bud','実行予算'],['est','見積・契約'],['add','追加工事'],['bill','下請請求'],['rep','日報'],['out','外注']];
   return `<div class="row sp"><button class="btn sub sm" onclick="backFromSite()">← 戻る</button><button class="btn sub sm" onclick="siteForm(${q(s.id)})">編集</button></div>
   <h2>${esc(s.name)}</h2>${s.address?`<div class="mut addr">📍 ${esc(s.address)}　<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.address)}" target="_blank" rel="noopener">地図で開く</a></div>`:''}${s.client?`<div><a class="b" onclick="openClient(${q(s.client)})">${esc(s.client)}様 ›</a></div>`:''}${payBox(s,m)}<div class="mut"><span class="tag">${esc(s.category||'未分類')}</span> 担当 ${s.manager&&s.manager!=='未定'?`<a onclick="openPerson(${q(s.manager)})">${esc(s.manager)}</a>`:'未定'}${s.sales?`・紹介（営業窓口） ${esc(s.sales)}`:''}</div>
   <div class="stabs">${st.map(([k,l])=>`<button class="${V.stab===k?'on':''}" onclick="V.stab='${k}';render()">${l}</button>`).join('')}</div>
-  ${({gai:siteGai,cinv:siteCinv,bud:siteBud,est:siteEst,bill:siteBill,rep:siteRep,out:siteOut})[V.stab](s,m)}`;
+  ${({gai:siteGai,cinv:siteCinv,bud:siteBud,est:siteEst,add:siteAdd,bill:siteBill,rep:siteRep,out:siteOut})[V.stab](s,m)}`;
 }
 function siteGai(s,m){
   let period='';
@@ -409,7 +413,7 @@ function siteGai(s,m){
   ${marginBoxes(m.target,m.plan,m.act)}
   ${m.over?`<div class="tgt ng" style="margin-top:8px">⚠ 予算超過：請求が実行予算を ${yen(m.cost-m.budget)} 上回っています</div>`:''}
   ${m.withPros!=null?`<div class="result">見込みの追加工事（${yen(m.prSales)}）を含めると粗利率 ${pct(m.withPros)}</div>`:''}
-  </div>${period}${scheduleCard(s)}
+  </div>${period}${scheduleCard(s)}${planCard(s)}
   <div class="row sp"><button class="btn sub" onclick="toggleDone(${q(s.id)})">${s.status==='完了'?'進行中に戻す':'完了にする'}</button><button class="btn dan sm" onclick="delSite(${q(s.id)})">この現場を削除</button></div>`;
 }
 function scheduleCard(s){
@@ -417,6 +421,29 @@ function scheduleCard(s){
   return `<div class="card"><div class="row sp"><h3 style="margin:0">工程表</h3><button class="btn sm" onclick="schedAdd(${q(s.id)})">＋ 工程表を添付</button></div>
   ${L.length?L.map((f,i)=>`<div class="row sp" style="border-top:1px solid var(--line);padding:8px 0;margin-top:${i?0:8}px"><div><b>${esc(f.title||f.fileName)}</b>${i===0?' <span class="tag ok">最新</span>':''}<div class="mut">${esc(f.by||'')}・${esc(f.at||'')}</div></div><div class="row">${fbtn(f,'📄 開く')}<button class="btn dan sm" onclick="schedDel(${q(s.id)},${q(f.fileId)})">削除</button></div></div>`).join(''):'<p class="mut" style="margin:8px 0 0">まだ工程表がありません。PDFか写真を添付できます。変更があったら新しい工程表を追加してください（古いものも残ります）。</p>'}</div>`;
 }
+let PLF={};
+function planCard(s){
+  const L=(s.plans||[]).slice().sort((a,b)=>((b.date||'')+(b.at||'')).localeCompare((a.date||'')+(a.at||'')));
+  return `<div class="card"><div class="row sp"><h3 style="margin:0">プラン提出図面</h3><button class="btn sm" onclick="planForm(${q(s.id)})">＋ 図面を追加</button></div>
+  ${L.length?L.map((f,i)=>`<div class="row sp" style="border-top:1px solid var(--line);padding:8px 0;margin-top:${i?0:8}px"><div><b>${esc(f.title||f.fileName)}</b>${i===0?' <span class="tag ok">最新</span>':''}<div class="mut">提出 ${sd(f.date)}・${esc(f.by||'')}</div>${f.memo?`<div class="mut" style="white-space:pre-wrap">${esc(f.memo)}</div>`:''}</div><div class="row">${fbtn(f,'📄 開く')}<button class="btn dan sm" onclick="planDel(${q(s.id)},${q(f.fileId)})">削除</button></div></div>`).join(''):'<p class="mut" style="margin:8px 0 0">まだありません。お客様に出した図面・パース・訂正図面を、出すたびに追加すると履歴になります。</p>'}</div>`;
+}
+function planForm(siteId){
+  PLF={siteId,file:null};
+  modal(`${mhead('プラン提出図面を追加')}
+  <div class="row" style="margin-top:6px"><button class="btn sub sm" onclick="planAttach()">📎 図面PDFを選ぶ</button></div><div id="plF" class="mut">PDFか写真</div>
+  <label>名前</label><input id="plT" placeholder="例：初回プラン図面・パース・訂正図面（2回目）">
+  <label>提出日</label><input id="plD" type="date" value="${today()}">
+  <label>メモ（任意）</label><textarea id="plM" placeholder="例：キッチンの位置を変更"></textarea>
+  <button class="btn big" onclick="planSave()">保存</button>`);
+}
+async function planAttach(){const f=await pickFile();if(!f)return;try{const j=await uploadFile(f,false);PLF.file=j.file;$('plF').textContent='📎 '+j.file.fileName;if(!$('plT').value)$('plT').value=f.name.replace(/\.[^.]+$/,'')}catch(e){toast(e.message)}}
+async function planSave(){
+  if(!PLF.file)return toast('図面のPDFを選んでください');
+  const s=Object.assign({},D.sites.find(x=>x.id===PLF.siteId));
+  s.plans=(s.plans||[]).concat([Object.assign({},PLF.file,{title:$('plT').value.trim()||PLF.file.fileName,date:$('plD').value,memo:$('plM').value.trim(),by:SES.name,at:nowStr()})]);
+  closeModal();await saveRec('sites',s,'図面を追加しました');
+}
+function planDel(siteId,fileId){confirmBox('この図面を削除しますか？',async()=>{const s=Object.assign({},D.sites.find(x=>x.id===siteId));s.plans=(s.plans||[]).filter(f=>f.fileId!==fileId);await saveRec('sites',s,'削除しました')},'削除する')}
 async function schedAdd(siteId){
   const f=await pickFile();if(!f)return;
   try{const j=await uploadFile(f,false);const s=Object.assign({},D.sites.find(x=>x.id===siteId));
@@ -564,7 +591,7 @@ async function delBill(id){
 
 /* 日報・追加工事 */
 function siteRep(s,m){
-  const L=D.reports.filter(r=>r.siteId===s.id).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.created||'').localeCompare(a.created||''));
+  const L=D.reports.filter(r=>r.siteId===s.id&&r.kind!=='add').sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.created||'').localeCompare(a.created||''));
   return `<div class="row sp" style="margin-bottom:8px"><span class="mut">イレギュラーや追加工事の記録</span><button class="btn" onclick="repForm(${q(s.id)})">＋ 日報を書く</button></div>
   ${m.addSales||m.prSales?`<div class="result" style="margin-bottom:10px">追加工事　確定 ${yen(m.addSales)}（売上に含む）／見込み ${yen(m.prSales)}（売上に含まない）</div>`:''}
   ${L.length?L.map(r=>`<div class="card"><div class="row sp"><b>${jd(r.date)}</b><span class="mut">${esc(r.author||'')}</span></div><div style="white-space:pre-wrap">${esc(r.content)}</div>
@@ -586,6 +613,41 @@ async function repSave(siteId){
   if(!r.content&&!r.addWork)return toast('内容を入れてください');
   closeModal();await saveRec('reports',r);
 }
+/* 追加工事（見積書PDF・金額・理由） */
+let AF={};
+function siteAdd(s,m){
+  const L=D.reports.filter(r=>r.siteId===s.id&&r.addWork).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.created||'').localeCompare(a.created||''));
+  return `<div class="row sp" style="margin-bottom:8px"><span class="mut">追加工事の金額・見積書・理由</span><button class="btn" onclick="addForm(${q(s.id)})">＋ 追加工事を記録</button></div>
+  <div class="result" style="margin-bottom:10px">確定 ${yen(m.addSales)}（売上に含む）／見込み ${yen(m.prSales)}（売上に含まない）</div>
+  ${L.length?L.map(r=>`<div class="card"><div class="row sp"><b>${jd(r.date)}</b><span>${r.addStatus==='確定'?'<span class="tag ok">確定（売上に計上）</span>':'<span class="tag">見込み</span>'}</span></div>
+   <div class="row sp" style="margin-top:4px"><span class="b">追加工事 ${yen(r.addAmount)}<span class="mut">（税抜）</span></span>${fbtn(r.file,'📄 見積書')}</div>
+   ${r.content?`<div style="white-space:pre-wrap;margin-top:4px"><span class="mut">理由・備考：</span>${esc(r.content)}</div>`:''}
+   ${r.addVendor||n(r.addVendorQuote)?`<div class="mut">業者 ${esc(r.addVendor||'—')}・業者見積 ${yen(r.addVendorQuote)}</div>`:''}
+   <div class="mut">${esc(r.author||'')}${r.kind!=='add'?'・日報から':''}</div>
+   <div class="row" style="margin-top:6px"><button class="btn sub sm" onclick="toggleAdd(${q(r.id)})">${r.addStatus==='確定'?'見込みに戻す':'確定にする'}</button><button class="btn sub sm" onclick="addForm(${q(s.id)},${q(r.id)})">編集</button><button class="btn dan sm" onclick="addDel(${q(r.id)})">削除</button></div></div>`).join(''):'<div class="card mut">まだ追加工事はありません。「＋ 追加工事を記録」から、見積書PDFの添付か金額の入力と、追加工事になった理由を書いてください。</div>'}`;
+}
+function addForm(siteId,id){
+  const r=id?D.reports.find(x=>x.id===id):{date:today(),addStatus:'見込み'};
+  AF={siteId,id:id||null,file:r.file||null};
+  modal(`${mhead(id?'追加工事を編集':'追加工事を記録')}
+  <label>日付</label><input id="adD" type="date" value="${esc(r.date||today())}">
+  <div class="row" style="margin-top:10px"><button class="btn sub sm" onclick="addAttach()">📎 見積書PDFを添付</button></div><div id="adF" class="mut">${AF.file?'📎 '+esc(AF.file.fileName):'添付すると金額（税抜）を読み取って入れます'}</div>
+  <label>追加工事金額（お客様への請求・税抜）</label><input id="adAm" inputmode="numeric" value="${r.addAmount!=null?esc(r.addAmount):''}">
+  <label>追加工事になった理由・備考</label><textarea id="adR" placeholder="例：解体したら下地の腐食が見つかり、補修が必要になった">${esc(r.content||'')}</textarea>
+  <div class="row" style="flex-wrap:nowrap"><div style="flex:1"><label>業者名（任意）</label><input id="adV" value="${esc(r.addVendor||'')}"></div><div style="flex:1"><label>業者の見積額（税抜・任意）</label><input id="adVQ" inputmode="numeric" value="${n(r.addVendorQuote)?esc(r.addVendorQuote):''}"></div></div>
+  <label>状態</label><select id="adSt">${['見込み','確定'].map(x=>`<option ${r.addStatus===x?'selected':''}>${x}</option>`).join('')}</select>
+  <p class="mut">「確定」にすると売上と実行予算に入ります。「見込み」は売上に入りません。</p>
+  <button class="btn big" onclick="addSave()">保存</button>`);
+}
+async function addAttach(){const f=await pickFile();if(!f)return;try{const j=await uploadFile(f,true);AF.file=j.file;const p=j.parsed;$('adF').innerHTML='📎 '+esc(j.file.fileName)+(p?`<br>税抜 <b>${yen(p.subtotal)}</b>　税込 <b>${yen(p.total)}</b>`:'');if(p&&(p.subtotal!=null||p.total!=null))$('adAm').value=p.subtotal??Math.round(n(p.total)/1.1)}catch(e){toast(e.message)}}
+async function addSave(){
+  const r=AF.id?Object.assign({},D.reports.find(x=>x.id===AF.id)):{siteId:AF.siteId,kind:'add',author:SES.name,created:new Date().toISOString(),addWork:true};
+  r.date=$('adD').value;r.addAmount=n($('adAm').value);r.content=$('adR').value.trim();r.addVendor=$('adV').value.trim();r.addVendorQuote=n($('adVQ').value);r.addStatus=$('adSt').value;
+  if(AF.file)r.file=AF.file;
+  if(!r.addAmount&&!r.file)return toast('金額を入れるか、見積書を添付してください');
+  closeModal();await saveRec('reports',r,'追加工事を保存しました');
+}
+function addDel(id){const r=D.reports.find(x=>x.id===id);confirmBox('この追加工事を削除しますか？（確定なら売上からも外れます）',()=>removeRec('reports',id,r&&r.kind==='add'?r.file:null),'削除する')}
 function toggleAdd(id){const r=Object.assign({},D.reports.find(x=>x.id===id));r.addStatus=r.addStatus==='確定'?'見込み':'確定';saveRec('reports',r)}
 
 /* 現場ごとの外注 */
@@ -695,6 +757,7 @@ function siteForm(id){
   <div class="row" style="flex-wrap:nowrap"><div style="flex:1"><label>着工日（予定）</label><input id="sfS" type="date" value="${esc(s.startDate||'')}"></div><div style="flex:1"><label>完成日（予定）</label><input id="sfE" type="date" value="${esc(s.endDate||'')}"></div></div>
   <div class="row" style="flex-wrap:nowrap"><div style="flex:1"><label>現場担当者</label><select id="sfM">${mgrs.map(x=>`<option ${s.manager===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
   <div style="flex:1"><label>営業窓口</label><input id="sfSa" list="salesList" value="${esc(s.sales||'')}" placeholder="紹介者も可"><datalist id="salesList">${salesNames.map(x=>`<option value="${esc(x)}">`).join('')}</datalist></div></div>
+  ${bookBox(s)}
   ${id?`<label>状態</label><select id="sfSt">${['進行中','完了'].map(x=>`<option ${s.status===x?'selected':''}>${x}</option>`).join('')}</select>`:''}
   ${id?'':`<div class="card" style="margin:12px 0 0;background:#fafbfd"><b>お客様に提出した見積書</b><div class="row" style="margin-top:6px"><button class="btn sub sm" onclick="sfEstAttach()">📎 見積書PDFを添付</button></div><div id="sfEst" class="mut">金額（税抜・税込）を読み取って請負金額に入れます</div></div>`}
   ${cwHtml({rLabel:'目安粗利率（%）'})}
@@ -708,6 +771,7 @@ async function saveSite(){
   const rec=id?Object.assign({},D.sites.find(x=>x.id===id)):{created:today(),status:'進行中'};
   rec.name=$('sfName').value.trim();if(!rec.name)return toast('現場名を入れてください');
   rec.category=SF.cat;rec.address=$('sfAd').value.trim();rec.client=$('sfCl').value.trim();rec.startDate=$('sfS').value;rec.endDate=$('sfE').value;
+  if($('sfBk').checked)rec.bookFY=rec.bookFY||fy('cur').ey;else delete rec.bookFY;
   rec.manager=$('sfM').value;rec.sales=$('sfSa').value.trim();if(id)rec.status=$('sfSt').value;
   const oldC=n(rec.contract);rec.contract=n($('cwC').value);rec.targetMargin=$('cwR').value===''?'':n($('cwR').value);
   if(SF.est&&SF.est.parsed&&SF.est.parsed.total!=null&&n(SF.est.parsed.subtotal)===rec.contract)rec.contractTax=SF.est.parsed.total;
@@ -801,6 +865,8 @@ function allDocs(){
   const L=[];
   D.budget.forEach(b=>b.file&&L.push({type:'下請見積',company:b.vendor,date:(b.parsed&&b.parsed.date)||b.created||'',sub:n(b.quote),tot:tax(b.quote,b.taxIncl),siteId:b.siteId,file:b.file,read:!!b.parsed}));
   D.estimates.forEach(e=>e.file&&L.push({type:e.stage==='請負契約書'?'契約書':'お客様見積',company:e.stage,date:e.date||'',sub:n(e.amount),tot:tax(e.amount,e.taxIncl),siteId:e.siteId,file:e.file,read:!!e.parsed}));
+  D.sites.forEach(st=>(st.plans||[]).forEach(f=>L.push({type:'プラン図面',company:f.title||'',date:f.date||(f.at||'').slice(0,10),sub:0,tot:0,siteId:st.id,file:f,read:false,noAmt:true})));
+  D.reports.forEach(r=>r.addWork&&r.file&&L.push({type:'追加工事見積',company:r.addStatus||'',date:r.date||'',sub:n(r.addAmount),tot:Math.round(n(r.addAmount)*1.1),siteId:r.siteId,file:r.file,read:false}));
   D.sites.forEach(st=>(st.schedules||[]).forEach(f=>L.push({type:'工程表',company:f.title||'',date:(f.at||'').slice(0,10),sub:0,tot:0,siteId:st.id,file:f,read:false,noAmt:true})));
   D.cinvoices.forEach(c=>c.file&&L.push({type:'お客様請求',company:c.type,date:c.date||'',sub:n(c.amount),tot:tax(c.amount,c.taxIncl),siteId:c.siteId,file:c.file,read:!!c.parsed}));
   D.bills.forEach(b=>b.file&&L.push({type:'請求書',company:b.vendor,date:b.date||'',sub:n(b.amount),tot:tax(b.amount,b.taxIncl),siteId:b.siteId,file:b.file,read:!!(b.parsed||b.invoiceId)}));
@@ -814,7 +880,7 @@ function viewDocs(){
   if(DF.q){const k=DF.q.toLowerCase();L=L.filter(d=>[d.company,siteName(d.siteId),d.file.fileName].join(' ').toLowerCase().includes(k))}
   const groups={};L.forEach(d=>{const k=(d.date||'').slice(0,7)||'日付なし';(groups[k]=groups[k]||[]).push(d)});
   return `<div class="card"><h3>PDF一覧</h3>
-  <div class="chips">${['all','下請見積','お客様見積','契約書','お客様請求','請求書','工程表'].map(t=>`<button class="chip ${DF.type===t?'on':''}" onclick="DF.type='${t}';render()">${t==='all'?'すべて':t==='請求書'?'下請請求':t}</button>`).join('')}</div>
+  <div class="chips">${['all','下請見積','お客様見積','契約書','追加工事見積','お客様請求','請求書','工程表','プラン図面'].map(t=>`<button class="chip ${DF.type===t?'on':''}" onclick="DF.type='${t}';render()">${t==='all'?'すべて':t==='請求書'?'下請請求':t}</button>`).join('')}</div>
   <div class="row" style="margin-top:8px;flex-wrap:nowrap"><select onchange="DF.site=this.value;render()"><option value="all">すべての現場</option>${D.sites.map(s=>`<option value="${esc(s.id)}" ${DF.site===s.id?'selected':''}>${esc(s.name)}</option>`).join('')}</select><input placeholder="会社・現場・ファイル名で検索" value="${esc(DF.q)}" onchange="DF.q=this.value.trim();render()"></div>
   <div class="mut" style="margin-top:6px">${L.length}件・税抜合計 ${yen(sum(L,d=>d.sub))}</div></div>
   ${Object.keys(groups).sort().reverse().map(k=>`<h3>${k==='日付なし'?k:k.replace('-','年')+'月'}</h3>`+groups[k].map(d=>`<div class="card site" onclick="viewFile(${q(d.file.fileId)},${q(d.file.fileName)})"><div class="row sp"><span><span class="tag">${d.type==='請求書'?'下請請求':d.type}</span> <b>${esc(d.company||'')}</b></span><span class="mut">${sd(d.date)}</span></div>

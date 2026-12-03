@@ -11,6 +11,7 @@ async def main():
     pg=await b.new_page(viewport={'width':390,'height':844})
     pg.on('pageerror',lambda e:errs.append('PAGEERR '+str(e)))
     pg.on('console',lambda m:m.type=='error' and errs.append('CONSOLE '+m.text))
+    await pg.clock.set_system_time('2026-11-22T10:00:00+09:00')  # 日付で結果が変わらないよう固定
     await pg.goto('file://'+OUT+'/test.html')
     async def txt(): return await pg.inner_text('body')
     async def click(t): await pg.get_by_text(t,exact=True).first.click()
@@ -176,6 +177,30 @@ async def main():
     assert await pg.locator('header .badge').count()==1, 'reply badge'
     await pg.locator('header button[title="改善リクエスト"]').click(); t=await txt(); assert '着工日を表示しました' in t; print('requests ok')
     await click('閉じる')
+    # 追加工事・プラン提出図面・今期に計上
+    await pg.locator('nav button',has_text='現場').first.click()
+    await pg.evaluate("F.done=true;render()")
+    await pg.locator('.card.site',has_text='福島1丁目ビル新築工事').first.click(); await pg.wait_for_timeout(100)
+    t=await txt(); assert 'プラン提出図面' in t
+    await click('＋ 図面を追加'); await attach('📎 図面PDFを選ぶ'); await pg.fill('#plT','初回プラン図面'); await pg.fill('#plM','キッチン位置変更')
+    await click('保存'); await pg.wait_for_timeout(200); t=await txt(); assert '初回プラン図面' in t and 'キッチン位置変更' in t; print('plan ok')
+    await click('追加工事'); await click('＋ 追加工事を記録')
+    await pg.evaluate("window.__mockParsed={kind:'見積書',company:'エクステージ',date:'2026-12-01',subtotal:300000,tax:30000,total:330000}")
+    await attach('📎 見積書PDFを添付'); assert await pg.input_value('#adAm')=='300000'
+    await pg.fill('#adR','解体後に下地の腐食が見つかった'); await click('保存'); await pg.wait_for_timeout(200)
+    t=await txt(); assert '解体後に下地の腐食が見つかった' in t and '見込み ¥300,000' in t and '📄 見積書' in t; print('add work ok')
+    await pg.screenshot(path=OUT+'/addwork.png',full_page=True)
+    await click('確定にする'); await pg.wait_for_timeout(200); t=await txt(); assert '確定 ¥500,000' in t
+    await click('日報'); t=await txt(); assert '解体後に下地の腐食' not in t
+    await click('書類'); t=await txt(); assert '追加工事見積' in t and 'プラン図面' in t; print('docs ok')
+    await pg.locator('nav button',has_text='現場').first.click()
+    curey=await pg.evaluate("fy('cur').ey"); nxt=await pg.evaluate("perOf(D.sites.find(s=>s.name==='福島1丁目ビル新築工事'))")
+    print('period before:',nxt)
+    await pg.locator('.card.site',has_text='福島1丁目ビル新築工事').first.click(); await click('編集')
+    await pg.check('#sfBk'); await click('保存'); await pg.wait_for_timeout(200)
+    inp=await pg.evaluate("(F.period='cur',inP(D.sites.find(s=>s.name==='福島1丁目ビル新築工事')))"); assert inp, 'book this period'
+    await click('← 戻る'); t=await txt(); assert f'{curey}年12月期に計上' in t; print('book period ok')
+    await pg.screenshot(path=OUT+'/book.png',full_page=True)
     print('AI calls:',await pg.evaluate('window.__aiCalls'))
     await b.close()
 asyncio.run(main())
