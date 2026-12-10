@@ -201,23 +201,33 @@ async def main():
     inp=await pg.evaluate("(F.period='cur',inP(D.sites.find(s=>s.name==='福島1丁目ビル新築工事')))"); assert inp, 'book this period'
     await click('← 戻る'); t=await txt(); assert f'{curey}年12月期に計上' in t; print('book period ok')
     await pg.screenshot(path=OUT+'/book.png',full_page=True)
-    # 工種ごとの粗利
+    # 工種ごとの粗利（チェックで切り替え）
     await pg.locator('.card.site',has_text='福島1丁目ビル新築工事').first.click(); await pg.wait_for_timeout(100)
-    t=await txt(); assert '工種ごとの粗利' in t
+    t=await txt(); assert '着地見込み' not in t and '＋ 工種を入れる' not in t, 'off by default'
+    await click('実行予算'); t=await txt(); assert '工種ごとに照合する' in t
+    await pg.locator('label.ck',has_text='工種ごとに照合する').locator('input').check(); await pg.wait_for_timeout(300)
+    t=await txt(); assert '＋ 工種を入れる' in t
     await click('＋ 工種を入れる')
     await pg.evaluate("window.__mockParsed={kind:'見積書',company:'エクステージ',date:'2026-10-01',subtotal:2000000,tax:200000,total:2200000,items:[{name:'基礎工事',amount:500000},{name:'電気設備工事',amount:'1,500,000'}]}")
     await attach('📎 見積書PDFを選んで読み取る'); await pg.wait_for_timeout(200)
     t=await pg.inner_text('#tfSum'); assert '¥2,000,000' in t, t
+    await pg.fill('#tfR1','5'); await pg.dispatch_event('#tfR1','input'); assert await pg.input_value('#tfB1')=='1425000'
+    await pg.fill('#tfB0','400000'); await pg.dispatch_event('#tfB0','input'); assert await pg.input_value('#tfR0')=='20.0'
     await click('保存'); await pg.wait_for_timeout(300)
-    t=await txt(); assert '電気設備工事' in t and '基礎工事' in t; print('trades ok')
-    await click('実行予算'); await click('＋ 見積を追加')
+    t=await txt(); assert '電気設備工事' in t and '基礎工事' in t and '着地見込みの粗利率' in t and '見積が来た工種 0/2' in t; print('trades ok')
+    await click('＋ 電気設備工事の見積'); assert await pg.input_value('#bfTr')=='電気設備工事'; await click('閉じる')
+    await click('＋ 見積を追加')
     await pg.evaluate("window.__mockParsed={kind:'見積書',company:'〇〇電気',date:'2026-10-05',subtotal:1000000,tax:100000,total:1100000,trade:'電気設備工事',items:[]}")
     await attach('📎 見積書PDFを添付'); await pg.wait_for_timeout(200)
     assert await pg.input_value('#bfTr')=='電気設備工事'
-    t=await pg.inner_text('#bfOut'); print('bfOut:',t.replace('\n',' | ')); assert '¥1,125,000' in t
+    t=await pg.inner_text('#bfOut'); print('bfOut:',t.replace('\n',' | ')); assert '¥1,425,000' in t and '着地見込み' in t
     await click('保存'); await pg.wait_for_timeout(300)
-    t=await txt(); assert '33.3%' in t and 'あと ¥125,000 使える' in t and '工種が未設定の下請見積 1件' in t; print('trade compare ok')
+    t=await txt(); assert '33.3%' in t and 'あと ¥425,000 使える' in t and '工種が決まっていない下請見積 1件' in t and '見積が来た工種 1/2' in t; print('trade compare ok')
+    land=await pg.evaluate("(()=>{const s=D.sites.find(x=>x.name==='福島1丁目ビル新築工事');return landing(s,M(s)).land})()")
+    print('landing',land); assert abs(land-(2500000-(400000+1000000+1500000+150000))/2500000)<1e-9
     await pg.screenshot(path=OUT+'/trades.png',full_page=True)
+    await pg.locator('label.ck',has_text='工種ごとに照合する').locator('input').uncheck(); await pg.wait_for_timeout(300)
+    t=await txt(); assert '着地見込みの粗利率' not in t and 'A工業' in t; print('toggle off ok')
     print('AI calls:',await pg.evaluate('window.__aiCalls'))
     await b.close()
 asyncio.run(main())
