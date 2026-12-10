@@ -268,7 +268,7 @@ function route_(b) {
   if (a === 'read') {
     const f = DriveApp.getFileById(b.fileId);
     const blob = f.getBlob();
-    return { parsed: readDoc_(Utilities.base64Encode(blob.getBytes()), blob.getContentType()) };
+    return { parsed: readDoc_(Utilities.base64Encode(blob.getBytes()), blob.getContentType(), b.trades) };
   }
   if (a === 'getFile') {
     const f = DriveApp.getFileById(b.fileId);
@@ -341,14 +341,14 @@ function upload_(b, prefix) {
   const f = folder_().createFile(Utilities.newBlob(bytes, mime, name));
   const out = { file: { fileId: f.getId(), fileName: f.getName(), mime: mime } };
   if (b.read) {
-    try { out.parsed = readDoc_(b.b64, mime); }
+    try { out.parsed = readDoc_(b.b64, mime, b.trades); }
     catch (e) { out.readError = String((e && e.message) || e); }
   }
   return out;
 }
 
 /* AI（Claude）で見積書・請求書の金額を読む */
-function readDoc_(b64, mime) {
+function readDoc_(b64, mime, trades) {
   const key = PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY');
   if (!key) throw new Error('PDF読取のAPIキーが未設定です');
   let block;
@@ -357,12 +357,14 @@ function readDoc_(b64, mime) {
   else throw new Error('この形式は読み取れません');
   const prompt = 'この書類（日本の見積書・請求書・契約書）から次の項目を読み取り、JSONだけを返してください。説明文は不要です。\n' +
     '{"kind":"見積書|請求書|契約書|その他","company":"書類を発行した会社名（宛先ではない）","date":"発行日 YYYY-MM-DD","subtotal":税抜の合計金額(数値),"tax":消費税額(数値),"total":税込の合計金額(数値),"title":"件名・工事名"}\n' +
-    '金額はカンマや円記号を付けない数値。読めない項目はnull。';
+    '金額はカンマや円記号を付けない数値。読めない項目はnull。\n' +
+    'さらに "items" に、見積書の内訳の大きな項目（工種。例：仮設工事・基礎工事・木工事・電気設備工事・給排水設備工事）ごとの税抜金額を [{"name":"工種名","amount":数値}] で入れてください。細かい明細行ではなく、工種ごとの小計です。内訳が無ければ []。' +
+    (trades && trades.length ? '\nさらに "trade" に、この書類の工事が次のどれに当たるかを1つ選んで、そのままの文字で入れてください（当てはまらなければnull）：' + trades.map(function (t) { return String(t); }).join('、') : '');
   const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
     method: 'post',
     contentType: 'application/json',
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-    payload: JSON.stringify({ model: cfg_().aiModel || DEFAULTS.aiModel, max_tokens: 800, messages: [{ role: 'user', content: [block, { type: 'text', text: prompt }] }] }),
+    payload: JSON.stringify({ model: cfg_().aiModel || DEFAULTS.aiModel, max_tokens: 2000, messages: [{ role: 'user', content: [block, { type: 'text', text: prompt }] }] }),
     muteHttpExceptions: true
   });
   const j = JSON.parse(res.getContentText());
@@ -372,6 +374,8 @@ function readDoc_(b64, mime) {
   if (!m) throw new Error('読み取れませんでした');
   const p = JSON.parse(m[0]);
   ['subtotal', 'tax', 'total'].forEach(function (k) { p[k] = p[k] == null || p[k] === '' ? null : num_(p[k]); });
+  p.items = (Array.isArray(p.items) ? p.items : []).filter(function (x) { return x && x.name; }).map(function (x) { return { name: String(x.name).trim(), amount: num_(x.amount) }; });
+  if (p.trade && !(trades || []).some(function (t) { return String(t) === String(p.trade); })) p.trade = null;
   if (p.subtotal == null && p.total != null && p.tax != null) p.subtotal = p.total - p.tax;
   if (p.total == null && p.subtotal != null && p.tax != null) p.total = p.subtotal + p.tax;
   return p;

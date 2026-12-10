@@ -201,6 +201,23 @@ async def main():
     inp=await pg.evaluate("(F.period='cur',inP(D.sites.find(s=>s.name==='福島1丁目ビル新築工事')))"); assert inp, 'book this period'
     await click('← 戻る'); t=await txt(); assert f'{curey}年12月期に計上' in t; print('book period ok')
     await pg.screenshot(path=OUT+'/book.png',full_page=True)
+    # 工種ごとの粗利
+    await pg.locator('.card.site',has_text='福島1丁目ビル新築工事').first.click(); await pg.wait_for_timeout(100)
+    t=await txt(); assert '工種ごとの粗利' in t
+    await click('＋ 工種を入れる')
+    await pg.evaluate("window.__mockParsed={kind:'見積書',company:'エクステージ',date:'2026-10-01',subtotal:2000000,tax:200000,total:2200000,items:[{name:'基礎工事',amount:500000},{name:'電気設備工事',amount:'1,500,000'}]}")
+    await attach('📎 見積書PDFを選んで読み取る'); await pg.wait_for_timeout(200)
+    t=await pg.inner_text('#tfSum'); assert '¥2,000,000' in t, t
+    await click('保存'); await pg.wait_for_timeout(300)
+    t=await txt(); assert '電気設備工事' in t and '基礎工事' in t; print('trades ok')
+    await click('実行予算'); await click('＋ 見積を追加')
+    await pg.evaluate("window.__mockParsed={kind:'見積書',company:'〇〇電気',date:'2026-10-05',subtotal:1000000,tax:100000,total:1100000,trade:'電気設備工事',items:[]}")
+    await attach('📎 見積書PDFを添付'); await pg.wait_for_timeout(200)
+    assert await pg.input_value('#bfTr')=='電気設備工事'
+    t=await pg.inner_text('#bfOut'); print('bfOut:',t.replace('\n',' | ')); assert '¥1,125,000' in t
+    await click('保存'); await pg.wait_for_timeout(300)
+    t=await txt(); assert '33.3%' in t and 'あと ¥125,000 使える' in t and '工種が未設定の下請見積 1件' in t; print('trade compare ok')
+    await pg.screenshot(path=OUT+'/trades.png',full_page=True)
     print('AI calls:',await pg.evaluate('window.__aiCalls'))
     await b.close()
 asyncio.run(main())

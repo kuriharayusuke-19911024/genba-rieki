@@ -124,11 +124,11 @@ async function api(action,data){
 }
 function pickFile(accept){return new Promise(res=>{const i=document.createElement('input');i.type='file';i.accept=accept||'application/pdf,image/*';i.style.display='none';document.body.appendChild(i);i.onchange=()=>{res(i.files[0]||null);i.remove()};i.click()})}
 function toB64(file){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]);r.onerror=rej;r.readAsDataURL(file)})}
-async function uploadFile(file,read){
+async function uploadFile(file,read,trades){
   if(file.size>8*1024*1024)throw new Error('ファイルは8MBまでです');
   toast(read?'読み取り中…（PDFは数秒、写真は10〜30秒）':'アップロード中…',60000);
   const b64=await toB64(file);
-  const j=await api('upload',{b64,fileName:file.name,mime:file.type||'application/pdf',read:!!read});
+  const j=await api('upload',{b64,fileName:file.name,mime:file.type||'application/pdf',read:!!read,trades:trades||null});
   if(read){
     if(j.parsed)toast('読み取りました。金額を確認してください');
     else toast('金額を読み取れませんでした。手で入力してください'+(j.readError?'（'+j.readError+'）':''),5000);
@@ -413,7 +413,7 @@ function siteGai(s,m){
   ${marginBoxes(m.target,m.plan,m.act)}
   ${m.over?`<div class="tgt ng" style="margin-top:8px">⚠ 予算超過：請求が実行予算を ${yen(m.cost-m.budget)} 上回っています</div>`:''}
   ${m.withPros!=null?`<div class="result">見込みの追加工事（${yen(m.prSales)}）を含めると粗利率 ${pct(m.withPros)}</div>`:''}
-  </div>${period}${scheduleCard(s)}${planCard(s)}
+  </div>${tradeCard(s,m)}${period}${scheduleCard(s)}${planCard(s)}
   <div class="row sp"><button class="btn sub" onclick="toggleDone(${q(s.id)})">${s.status==='完了'?'進行中に戻す':'完了にする'}</button><button class="btn dan sm" onclick="delSite(${q(s.id)})">この現場を削除</button></div>`;
 }
 function scheduleCard(s){
@@ -462,12 +462,74 @@ function siteBud(s,m){
   return `<div class="card"><h3>利益率から実行予算を逆算</h3>
   <div class="row"><span>残したい粗利率</span><input id="rcR" style="width:90px" inputmode="decimal" value="${esc(want)}" oninput="V.rc=this.value;V.rcSite=${q(s.id)};rcUpd(${q(s.id)})"><span>%</span></div>
   <div id="rcOut" class="result">${rcText(s,m,want)}</div></div>
+  ${tradeCard(s,m)}
   <div class="row sp" style="margin-bottom:8px"><b>実行予算 ${yen(m.budget)}</b><button class="btn" onclick="budForm(${q(s.id)})">＋ 見積を追加</button></div>
   ${m.lines.length?m.lines.map(b=>{const amt=budgetAmt(b),diff=amt-n(b.quote);return `<div class="card"><div class="row sp"><b>${esc(b.vendor||'（業者未入力）')}</b><b>${yen(amt)}</b></div>
-   <div class="mut">${esc(b.work||'')}</div>
+   <div class="mut">${b.trade?`<span class="tag">${esc(b.trade)}</span> `:''}${esc(b.work||'')}</div>
    <div class="mut">見積 ${yen(b.quote)}　${b.fixed?'<span class="tag ok">そのままで確定</span>':(b.adjusted!==''&&b.adjusted!=null?`<span class="tag">補正後 ${yen(b.adjusted)}（${diff>=0?'+':''}${yen(diff)}）</span>`:'<span class="tag">未確定</span>')}</div>
    <div class="row" style="margin-top:6px">${fbtn(b.file,'📄 見積書')}<button class="btn sub sm" onclick="budForm(${q(s.id)},${q(b.id)})">編集</button><button class="btn dan sm" onclick="confirmBox('この見積を削除しますか？',()=>removeRec('budget',${q(b.id)}))">削除</button></div></div>`}).join(''):'<div class="card mut">まだ実行予算がありません。下請さんの見積書を追加してください。</div>'}
   ${m.addCost?`<div class="mut">※確定した追加工事の業者見積 ${yen(m.addCost)} を実行予算に含めています。</div>`:''}`;
+}
+/* 工種ごとの粗利（うちの見積の工種 ↔ 下請さんの見積） */
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const tradeNames=siteId=>((D.sites.find(x=>x.id===siteId)||{}).trades||[]).map(t=>t.name).filter(Boolean);
+function tradeRows(s,m){
+  const t=m.target!=null?m.target:T();
+  return (s.trades||[]).map(tr=>{const L=m.lines.filter(b=>b.trade===tr.name),sales=n(tr.amount),budget=sum(L,budgetAmt),cap=Math.floor(sales*(1-t));
+    return{name:tr.name,sales,budget,n:L.length,cap,room:cap-budget,rate:sales&&L.length?(sales-budget)/sales:null}});
+}
+function tradeCard(s,m){
+  const R=tradeRows(s,m),t=m.target!=null?m.target:T(),names=R.map(r=>r.name);
+  const un=m.lines.filter(b=>!names.includes(b.trade));
+  if(!R.length)return `<div class="card"><div class="row sp"><h3 style="margin:0">工種ごとの粗利</h3><button class="btn sm" onclick="tradeForm(${q(s.id)})">＋ 工種を入れる</button></div><p class="mut" style="margin:8px 0 0">うちの見積書の工種（電気設備工事・基礎工事など）と金額を入れると、下請さんの見積と工種ごとに照らし合わせて、粗利率と「いくらまで発注できるか」が出ます。見積書PDFから読み取ることもできます。</p></div>`;
+  const ts=sum(R,r=>r.sales);
+  return `<div class="card"><div class="row sp"><h3 style="margin:0">工種ごとの粗利</h3><button class="btn sub sm" onclick="tradeForm(${q(s.id)})">工種を直す</button></div>
+  <div class="mut" style="margin:4px 0 6px">目安粗利率 ${pct(t)}・「上限」は目安を守って下請さんに出せる金額</div>
+  ${R.map(r=>{const p=r.cap>0?Math.min(100,r.budget/r.cap*100):0;return `<div style="border-top:1px solid var(--line);padding:8px 0">
+   <div class="row sp" style="flex-wrap:nowrap"><b>${esc(r.name)}</b><span class="b ${col(r.rate,t)}">${r.rate!=null?'粗利 '+pct(r.rate):'<span class="mut">下請見積なし</span>'}</span></div>
+   <div class="mut">うちの見積 ${yen(r.sales)}・下請見積 ${yen(r.budget)}${r.n>1?`（${r.n}件）`:''}</div>
+   <div>上限 <b>${yen(r.cap)}</b>　${r.n?(r.room>=0?`<span class="g b">あと ${yen(r.room)} 使える</span>`:`<span class="r b">${yen(-r.room)} 超えています</span>`):''}</div>
+   ${r.n?`<div class="bar" style="margin-top:4px;height:8px"><i style="width:${p}%;background:${r.room>=0?'#9fb4d6':'#e57373'}"></i></div>`:''}</div>`}).join('')}
+  ${un.length?`<div style="border-top:1px solid var(--line);padding-top:8px" class="mut">工種が未設定の下請見積 ${un.length}件・${yen(sum(un,budgetAmt))}（実行予算タブの「編集」で工種を選べます）</div>`:''}
+  <div class="mut" style="border-top:1px solid var(--line);padding-top:6px;margin-top:4px">工種の合計 ${yen(ts)}／請負金額 ${yen(s.contract)}${ts!==n(s.contract)?`（差 ${yen(n(s.contract)-ts)}：諸経費・値引きなど）`:''}</div></div>`;
+}
+let TF=null;
+function tradeForm(siteId){
+  const s=D.sites.find(x=>x.id===siteId);
+  TF={siteId,rows:(s.trades||[]).map(t=>({id:t.id||uid(),name:t.name,amount:t.amount,old:t.name}))};
+  if(!TF.rows.length)TF.rows.push({id:uid(),name:'',amount:''});
+  const ests=D.estimates.filter(e=>e.siteId===siteId&&e.file).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  modal(`${mhead('工種と金額（うちの見積書）')}
+  <p class="mut">お客様に出した見積書の工種ごとの金額（税抜）を入れます。現場ごとに増やしたり消したりできます。</p>
+  <div class="card" style="background:#fafbfd;margin:8px 0">${ests.length?`<label style="margin-top:0">登録した見積書から読み取る</label><div class="row" style="flex-wrap:nowrap"><select id="tfE">${ests.map(e=>`<option value="${esc(e.file.fileId)}">${esc(e.stage)}・${sd(e.date)}・${yen(e.amount)}</option>`).join('')}</select><button class="btn sm" onclick="tradeRead()">読み取る</button></div>`:''}
+   <button class="btn sub sm" style="margin-top:6px" onclick="tradeReadNew()">📎 見積書PDFを選んで読み取る</button><div id="tfMsg" class="mut"></div></div>
+  <div id="tfRows"></div>
+  <button class="btn sub sm" onclick="TF.rows.push({id:uid(),name:'',amount:''});tfRender()">＋ 工種を追加</button>
+  <div id="tfSum" class="result"></div>
+  <button class="btn big" onclick="tradeSave()">保存</button>`);
+  tfRender();
+}
+function tfRender(){
+  $('tfRows').innerHTML=TF.rows.map((r,i)=>`<div class="row subrow" style="flex-wrap:nowrap;margin-top:6px"><input style="flex:2" placeholder="工種（例：電気設備工事）" value="${esc(r.name)}" oninput="TF.rows[${i}].name=this.value"><input style="flex:1" inputmode="numeric" placeholder="金額（税抜）" value="${esc(r.amount)}" oninput="TF.rows[${i}].amount=this.value;tfSum()"><button class="btn dan sm" onclick="TF.rows.splice(${i},1);tfRender()">×</button></div>`).join('');
+  tfSum();
+}
+function tfSum(){const s=D.sites.find(x=>x.id===TF.siteId),t=sum(TF.rows,r=>n(r.amount));$('tfSum').innerHTML=`合計 <b>${yen(t)}</b>／請負金額 ${yen(s.contract)}${t&&t!==n(s.contract)?`<br><span class="mut">差 ${yen(n(s.contract)-t)}（諸経費・値引きなどを工種に入れないときは差が出ます）</span>`:''}`}
+function tfFill(p){
+  if(!p||!p.items||!p.items.length){$('tfMsg').textContent='工種ごとの内訳を読み取れませんでした。手で入れてください。';return}
+  TF.rows=p.items.map(x=>{const o=TF.rows.find(r=>r.name===x.name);return{id:o?o.id:uid(),name:x.name,amount:x.amount,old:o?o.old:undefined}});
+  $('tfMsg').textContent=`${p.items.length}件の工種を読み取りました。金額を確かめてから保存してください。`;tfRender();
+}
+async function tradeRead(){toast('読み取り中…',60000);try{const j=await api('read',{fileId:$('tfE').value});toast('読み取りました');tfFill(j.parsed)}catch(e){toast(e.message)}}
+async function tradeReadNew(){const f=await pickFile();if(!f)return;try{const j=await uploadFile(f,true);tfFill(j.parsed)}catch(e){toast(e.message)}}
+async function tradeSave(){
+  const rows=TF.rows.filter(r=>String(r.name).trim());const names=rows.map(r=>r.name.trim());
+  if(new Set(names).size!==names.length)return toast('同じ名前の工種が2つあります');
+  const s=Object.assign({},D.sites.find(x=>x.id===TF.siteId));
+  s.trades=rows.map(r=>({id:r.id,name:r.name.trim(),amount:n(r.amount)}));
+  const items=[{coll:'sites',rec:s}];
+  rows.forEach(r=>{if(r.old&&r.old!==r.name.trim())D.budget.filter(b=>b.siteId===s.id&&b.trade===r.old).forEach(b=>items.push({coll:'budget',rec:Object.assign({},b,{trade:r.name.trim()})}))});
+  closeModal();
+  try{await api('saveMany',{items});await reload();render();toast('工種を保存しました')}catch(e){toast(e.message)}
 }
 function rcText(s,m,want){
   const r=n(want)/100;if(!m.sales)return'請負金額を入れると計算できます。';
@@ -483,6 +545,7 @@ function budForm(siteId,id){
   <button class="btn sub" style="margin-top:8px" onclick="budAttach()">📎 見積書PDFを添付（金額を読み取ります）</button><div id="bfFile" class="mut">${b.file?'📎 '+esc(b.file.fileName):''}</div>
   <label>業者名</label><input id="bfV" value="${esc(b.vendor)}">
   <label>工事内容</label><input id="bfW" value="${esc(b.work)}">
+  ${tradeNames(siteId).length?`<label>工種（うちの見積書のどの項目か）</label><select id="bfTr" onchange="bfUpd()"><option value="">（未設定）</option>${tradeNames(siteId).map(x=>`<option ${b.trade===x?'selected':''}>${esc(x)}</option>`).join('')}</select>`:''}
   <label>見積金額（税抜）</label><input id="bfQ" inputmode="numeric" value="${esc(b.quote)}" oninput="bfUpd()">
   <label class="ck" style="margin-top:10px"><input type="checkbox" id="bfF" ${b.fixed?'checked':''} onchange="bfUpd()">そのままで確定</label>
   <div id="bfAdjW"><label>補正後の金額（値引き後など）</label><input id="bfA" inputmode="numeric" value="${esc(b.adjusted??'')}" oninput="bfUpd()"></div>
@@ -498,11 +561,14 @@ function bfUpd(){
   const tot=others+amt;const t=m.target!=null?m.target:T();
   if(!m.sales){$('bfOut').innerHTML='請負金額が未入力です';return}
   const room=Math.floor(m.sales*(1-t))-others;
-  $('bfOut').innerHTML=`この金額で予定粗利率 <b class="${col((m.sales-tot)/m.sales,t)}">${pct((m.sales-tot)/m.sales)}</b><br>目安${pct(t)}を守るなら、この見積は <b>${yen(room)}</b> まで${amt>room?`　<span class="r b">あと ${yen(amt-room)} の値下げが必要</span>`:''}`;
+  let tr='';const tn=$('bfTr')&&$('bfTr').value;
+  if(tn){const r=tradeRows(s,m).find(x=>x.name===tn);if(r){const ob=r.budget-(BF.id&&BF.trade===tn?budgetAmt(D.budget.find(x=>x.id===BF.id)):0),tb=ob+amt,cap=r.cap-ob;
+    tr=`<div style="margin-top:6px;border-top:1px solid var(--line);padding-top:6px"><b>${esc(tn)}</b>　うちの見積 ${yen(r.sales)}<br>この見積で、この工種の粗利率 <b class="${col(r.sales?(r.sales-tb)/r.sales:null,t)}">${r.sales?pct((r.sales-tb)/r.sales):'—'}</b><br>目安${pct(t)}を守るなら、この見積は <b>${yen(cap)}</b> まで${amt>cap?`　<span class="r b">${yen(amt-cap)} 超えています</span>`:''}</div>`}}
+  $('bfOut').innerHTML=`この金額で予定粗利率 <b class="${col((m.sales-tot)/m.sales,t)}">${pct((m.sales-tot)/m.sales)}</b><br>目安${pct(t)}を守るなら、この見積は <b>${yen(room)}</b> まで${amt>room?`　<span class="r b">あと ${yen(amt-room)} の値下げが必要</span>`:''}`+tr;
 }
-async function budAttach(){const f=await pickFile();if(!f)return;try{const j=await uploadFile(f,true);BF.file=j.file;BF.parsed=j.parsed||null;$('bfFile').textContent='📎 '+j.file.fileName+(j.parsed?'（読取済）':'');if(j.parsed){if(j.parsed.company&&!$('bfV').value)$('bfV').value=j.parsed.company;const a=j.parsed.subtotal??j.parsed.total;if(a!=null)$('bfQ').value=a;if(j.parsed.total)BF.taxIncl=j.parsed.total;bfUpd()}}catch(e){toast(e.message)}}
+async function budAttach(){const f=await pickFile();if(!f)return;try{const tn=tradeNames(BF.siteId);const j=await uploadFile(f,true,tn.length?tn:null);if(j.parsed&&j.parsed.trade&&$('bfTr')&&!$('bfTr').value)$('bfTr').value=j.parsed.trade;BF.file=j.file;BF.parsed=j.parsed||null;$('bfFile').textContent='📎 '+j.file.fileName+(j.parsed?'（読取済）':'');if(j.parsed){if(j.parsed.company&&!$('bfV').value)$('bfV').value=j.parsed.company;const a=j.parsed.subtotal??j.parsed.total;if(a!=null)$('bfQ').value=a;if(j.parsed.total)BF.taxIncl=j.parsed.total;bfUpd()}}catch(e){toast(e.message)}}
 async function budSave(){
-  const b=Object.assign(BF,{vendor:$('bfV').value.trim(),work:$('bfW').value.trim(),quote:n($('bfQ').value),fixed:$('bfF').checked,adjusted:$('bfF').checked?'':($('bfA').value===''?'':n($('bfA').value))});
+  const b=Object.assign(BF,{trade:$('bfTr')?$('bfTr').value:(BF.trade||''),vendor:$('bfV').value.trim(),work:$('bfW').value.trim(),quote:n($('bfQ').value),fixed:$('bfF').checked,adjusted:$('bfF').checked?'':($('bfA').value===''?'':n($('bfA').value))});
   if(!b.created)b.created=today();
   closeModal();await saveRec('budget',b);
 }
