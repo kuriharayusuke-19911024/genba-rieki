@@ -457,17 +457,37 @@ function toggleDone(id){const s=Object.assign({},D.sites.find(x=>x.id===id));s.s
 function delSite(id){confirmBox('この現場を削除しますか？（実行予算・見積・請求・日報の記録は残りますが、一覧に出なくなります）',async()=>{V.site=null;await removeRec('sites',id)},'削除する')}
 
 /* 実行予算 */
+const BUD_SORTS=[['old','登録の古い順'],['new','登録の新しい順'],['kana','業者名（五十音順）'],['amt','金額の大きい順']];
+function budSort(){try{return localStorage.getItem('extage_bud_sort')||'old'}catch(e){return 'old'}}
+function setBudSort(v,id){try{localStorage.setItem('extage_bud_sort',v)}catch(e){}$('budList').innerHTML=budList(id)}
+const yomiOf=b=>(b.yomi||b.vendor||'').trim();
+function budList(siteId){
+  const s=D.sites.find(x=>x.id===siteId),m=M(s),q0=(V.budQ||'').trim().toLowerCase();
+  let L=m.lines.map((b,i)=>Object.assign({},b,{_i:i}));
+  if(q0)L=L.filter(b=>[b.vendor,b.yomi,b.work,b.trade].some(x=>String(x||'').toLowerCase().includes(q0)));
+  const so=budSort(),col=new Intl.Collator('ja');
+  if(so==='new')L.sort((a,b)=>(b.created||'').localeCompare(a.created||'')||b._i-a._i);
+  else if(so==='kana')L.sort((a,b)=>col.compare(yomiOf(a),yomiOf(b))||a._i-b._i);
+  else if(so==='amt')L.sort((a,b)=>budgetAmt(b)-budgetAmt(a)||a._i-b._i);
+  else L.sort((a,b)=>(a.created||'').localeCompare(b.created||'')||a._i-b._i);
+  const head=q0?`<div class="result" style="margin-bottom:8px">「${esc(V.budQ.trim())}」${L.length}件・合計 <b>${yen(sum(L,budgetAmt))}</b></div>`:'';
+  if(!m.lines.length)return'<div class="card mut">まだ実行予算がありません。下請さんの見積書を追加してください。</div>';
+  if(!L.length)return head+'<div class="card mut">見つかりませんでした。</div>';
+  return head+L.map(b=>{const amt=budgetAmt(b),diff=amt-n(b.quote);return `<div class="card"><div class="row sp"><b>${esc(b.vendor||'（業者未入力）')}</b><b>${yen(amt)}</b></div>${b.created?`<div class="mut" style="font-size:12px">登録 ${sd(b.created)}</div>`:''}
+   <div class="mut">${tradeOn(s)?(b.trade&&tradeNames(s.id).includes(b.trade)?`<span class="tag">${esc(b.trade)}</span> `:'<span class="tag new">工種未設定</span> '):''}${esc(b.work||'')}</div>
+   <div class="mut">見積 ${yen(b.quote)}　${b.fixed?'<span class="tag ok">そのままで確定</span>':(b.adjusted!==''&&b.adjusted!=null?`<span class="tag">補正後 ${yen(b.adjusted)}（${diff>=0?'+':''}${yen(diff)}）</span>`:'<span class="tag">未確定</span>')}</div>
+   <div class="row" style="margin-top:6px">${fbtn(b.file,'📄 見積書')}<button class="btn sub sm" onclick="budForm(${q(s.id)},${q(b.id)})">編集</button><button class="btn dan sm" onclick="confirmBox('この見積を削除しますか？',()=>removeRec('budget',${q(b.id)}))">削除</button></div></div>`}).join('');
+}
 function siteBud(s,m){
+  if(V.budSite!==s.id){V.budQ='';V.budSite=s.id}
   const want=V.rc!=null&&V.rcSite===s.id?V.rc:(m.target!=null?(m.target*100).toFixed(1):String(CFG.targetMargin));
   return `<div class="card"><h3>利益率から実行予算を逆算</h3>
   <div class="row"><span>残したい粗利率</span><input id="rcR" style="width:90px" inputmode="decimal" value="${esc(want)}" oninput="V.rc=this.value;V.rcSite=${q(s.id)};rcUpd(${q(s.id)})"><span>%</span></div>
   <div id="rcOut" class="result">${rcText(s,m,want)}</div></div>
   ${tradeToggle(s)}${tradeCard(s,m,true)}
   <div class="row sp" style="margin-bottom:8px"><b>実行予算 ${yen(m.budget)}</b><button class="btn" onclick="budForm(${q(s.id)})">＋ 見積を追加</button></div>
-  ${m.lines.length?m.lines.map(b=>{const amt=budgetAmt(b),diff=amt-n(b.quote);return `<div class="card"><div class="row sp"><b>${esc(b.vendor||'（業者未入力）')}</b><b>${yen(amt)}</b></div>
-   <div class="mut">${tradeOn(s)?(b.trade&&tradeNames(s.id).includes(b.trade)?`<span class="tag">${esc(b.trade)}</span> `:'<span class="tag new">工種未設定</span> '):''}${esc(b.work||'')}</div>
-   <div class="mut">見積 ${yen(b.quote)}　${b.fixed?'<span class="tag ok">そのままで確定</span>':(b.adjusted!==''&&b.adjusted!=null?`<span class="tag">補正後 ${yen(b.adjusted)}（${diff>=0?'+':''}${yen(diff)}）</span>`:'<span class="tag">未確定</span>')}</div>
-   <div class="row" style="margin-top:6px">${fbtn(b.file,'📄 見積書')}<button class="btn sub sm" onclick="budForm(${q(s.id)},${q(b.id)})">編集</button><button class="btn dan sm" onclick="confirmBox('この見積を削除しますか？',()=>removeRec('budget',${q(b.id)}))">削除</button></div></div>`}).join(''):'<div class="card mut">まだ実行予算がありません。下請さんの見積書を追加してください。</div>'}
+  ${m.lines.length>1?`<div class="row" style="flex-wrap:nowrap;margin-bottom:8px"><input id="bdQ" style="flex:1" placeholder="🔍 業者名・工事内容で探す" value="${esc(V.budQ||'')}" oninput="V.budQ=this.value;$('budList').innerHTML=budList(${q(s.id)})"><select id="bdS" style="width:auto" onchange="setBudSort(this.value,${q(s.id)})">${BUD_SORTS.map(([k,l])=>`<option value="${k}" ${budSort()===k?'selected':''}>${l}</option>`).join('')}</select></div>`:''}
+  <div id="budList">${budList(s.id)}</div>
   ${m.addCost?`<div class="mut">※確定した追加工事の業者見積 ${yen(m.addCost)} を実行予算に含めています。</div>`:''}`;
 }
 /* 工種ごとの粗利（うちの見積の工種 ↔ 下請さんの見積） */
@@ -562,7 +582,8 @@ function budForm(siteId,id,trade){
   BF=b;
   modal(`${mhead(id?'見積を編集':'下請さんの見積を追加')}
   <button class="btn sub" style="margin-top:8px" onclick="budAttach()">📎 見積書PDFを添付（金額を読み取ります）</button><div id="bfFile" class="mut">${b.file?'📎 '+esc(b.file.fileName):''}</div>
-  <label>業者名</label><input id="bfV" value="${esc(b.vendor)}">
+  <label>業者名</label><input id="bfV" value="${esc(b.vendor)}" oninput="const o=D.budget.find(x=>x.vendor===this.value.trim()&&x.yomi);if(o&&!$('bfY').value)$('bfY').value=o.yomi">
+  <label>業者名のよみがな（任意・五十音順の並び替えに使います）</label><input id="bfY" placeholder="例：やぎけんそう" value="${esc(b.yomi||'')}">
   <label>工事内容</label><input id="bfW" value="${esc(b.work)}">
   ${tradeOn(D.sites.find(x=>x.id===siteId))&&tradeNames(siteId).length?`<label>工種（うちの見積書のどの項目か）</label><select id="bfTr" onchange="bfUpd()"><option value="">（未設定・PDFを添付するとAIが選びます）</option>${tradeNames(siteId).map(x=>`<option ${b.trade===x?'selected':''}>${esc(x)}</option>`).join('')}</select>`:''}
   <label>見積金額（税抜）</label><input id="bfQ" inputmode="numeric" value="${esc(b.quote)}" oninput="bfUpd()">
@@ -589,7 +610,8 @@ function bfUpd(){
 }
 async function budAttach(){const f=await pickFile();if(!f)return;try{const tn=tradeNames(BF.siteId);const j=await uploadFile(f,true,tn.length?tn:null);if(j.parsed&&j.parsed.trade&&$('bfTr')&&!$('bfTr').value)$('bfTr').value=j.parsed.trade;if($('bfTr')&&!$('bfTr').value)setTimeout(()=>toast('工種をAIで判断できませんでした。工種を選んでください',5000),2600);BF.file=j.file;BF.parsed=j.parsed||null;$('bfFile').textContent='📎 '+j.file.fileName+(j.parsed?'（読取済）':'');if(j.parsed){if(j.parsed.company&&!$('bfV').value)$('bfV').value=j.parsed.company;const a=j.parsed.subtotal??j.parsed.total;if(a!=null)$('bfQ').value=a;if(j.parsed.total)BF.taxIncl=j.parsed.total;bfUpd()}}catch(e){toast(e.message)}}
 async function budSave(){
-  const b=Object.assign(BF,{trade:$('bfTr')?$('bfTr').value:(BF.trade||''),vendor:$('bfV').value.trim(),work:$('bfW').value.trim(),quote:n($('bfQ').value),fixed:$('bfF').checked,adjusted:$('bfF').checked?'':($('bfA').value===''?'':n($('bfA').value))});
+  const vn=$('bfV').value.trim();let yo=$('bfY').value.trim();if(!yo){const o=D.budget.find(x=>x.vendor===vn&&x.yomi);if(o)yo=o.yomi}
+  const b=Object.assign(BF,{yomi:yo,trade:$('bfTr')?$('bfTr').value:(BF.trade||''),vendor:$('bfV').value.trim(),work:$('bfW').value.trim(),quote:n($('bfQ').value),fixed:$('bfF').checked,adjusted:$('bfF').checked?'':($('bfA').value===''?'':n($('bfA').value))});
   if(!b.created)b.created=today();
   closeModal();await saveRec('budget',b);
 }

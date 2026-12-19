@@ -228,6 +228,19 @@ async def main():
     await pg.screenshot(path=OUT+'/trades.png',full_page=True)
     await pg.locator('label.ck',has_text='工種ごとに照合する').locator('input').uncheck(); await pg.wait_for_timeout(300)
     t=await txt(); assert '着地見込みの粗利率' not in t and 'A工業' in t; print('toggle off ok')
+    # 実行予算の並び替え・検索
+    await click('実行予算')
+    await click('＋ 見積を追加'); await pg.fill('#bfV','八木建装'); await pg.fill('#bfY','やぎけんそう'); await pg.fill('#bfQ','50000'); await click('保存'); await pg.wait_for_timeout(300)
+    await click('＋ 見積を追加'); await pg.fill('#bfV','荒木貴史'); await pg.fill('#bfY','あらきたかし'); await pg.fill('#bfQ','10000'); await click('保存'); await pg.wait_for_timeout(300)
+    names=lambda: pg.locator('#budList .card .row.sp b:first-child').all_inner_texts()
+    print('order old:',await names())
+    await pg.select_option('#bdS','kana'); n1=await names(); print('kana:',n1); assert n1.index('荒木貴史')<n1.index('八木建装')
+    await pg.select_option('#bdS','amt'); n2=await names(); assert n2[0]=='A工業'
+    await pg.select_option('#bdS','new'); n3=await names(); assert n3[0]=='荒木貴史', n3
+    await pg.fill('#bdQ','荒木'); await pg.dispatch_event('#bdQ','input'); t=await pg.inner_text('#budList'); assert '1件' in t and '¥10,000' in t and 'A工業' not in t; print('budget sort/search ok')
+    await pg.screenshot(path=OUT+'/budsort.png',full_page=True)
+    await pg.reload(); await pg.wait_for_timeout(800)
+    assert await pg.evaluate("budSort()")=='new'
     print('AI calls:',await pg.evaluate('window.__aiCalls'))
     await b.close()
 asyncio.run(main())
