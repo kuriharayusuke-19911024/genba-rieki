@@ -234,9 +234,14 @@ async def main():
     await click('＋ 見積を追加'); await pg.fill('#bfV','荒木貴史'); await pg.fill('#bfY','あらきたかし'); await pg.fill('#bfQ','10000'); await click('保存'); await pg.wait_for_timeout(300)
     names=lambda: pg.locator('#budList .card .row.sp b:first-child').all_inner_texts()
     print('order old:',await names())
-    await pg.select_option('#bdS','kana'); n1=await names(); print('kana:',n1); assert n1.index('荒木貴史')<n1.index('八木建装')
-    await pg.select_option('#bdS','amt'); n2=await names(); assert n2[0]=='A工業'
-    await pg.select_option('#bdS','new'); n3=await names(); assert n3[0]=='荒木貴史', n3
+    await click('＋ 見積を追加'); await pg.fill('#bfV','株式会社エバシ'); await pg.fill('#bfQ','110000'); await click('保存'); await pg.wait_for_timeout(300)
+    await click('＋ 見積を追加'); await pg.fill('#bfV','ハラダ タイル'); await pg.fill('#bfQ','300000'); await click('保存'); await pg.wait_for_timeout(300)
+    await pg.evaluate("window.__mockParsed={'A工業':'えいこうぎょう','〇〇電気':'まるまるでんき'};YTRIED.clear()")  # 前のテストで見積書の読取用の返事を受けた分をやり直す
+    await pg.select_option('#bdS','kana'); await pg.wait_for_timeout(800); n1=await names(); print('kana:',n1)
+    assert n1==['荒木貴史','A工業','株式会社エバシ','ハラダ タイル','〇〇電気','八木建装'], n1
+    assert await pg.evaluate("D.budget.find(b=>b.vendor==='A工業').yomi")=='えいこうぎょう'
+    await pg.select_option('#bdS','amt'); n2=await names(); assert n2[0]=='A工業', n2
+    await pg.select_option('#bdS','new'); n3=await names(); assert n3[0]=='ハラダ タイル', n3
     await pg.fill('#bdQ','荒木'); await pg.dispatch_event('#bdQ','input'); t=await pg.inner_text('#budList'); assert '1件' in t and '¥10,000' in t and 'A工業' not in t; print('budget sort/search ok')
     await pg.screenshot(path=OUT+'/budsort.png',full_page=True)
     await pg.reload(); await pg.wait_for_timeout(800)

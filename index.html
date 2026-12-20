@@ -460,12 +460,26 @@ function delSite(id){confirmBox('この現場を削除しますか？（実行�
 const BUD_SORTS=[['old','登録の古い順'],['new','登録の新しい順'],['kana','業者名（五十音順）'],['amt','金額の大きい順']];
 function budSort(){try{return localStorage.getItem('extage_bud_sort')||'old'}catch(e){return 'old'}}
 function setBudSort(v,id){try{localStorage.setItem('extage_bud_sort',v)}catch(e){}$('budList').innerHTML=budList(id)}
-const yomiOf=b=>(b.yomi||b.vendor||'').trim();
+/* 五十音順：よみがな（無ければAIで自動）で並べる。株式会社などは除く */
+const CORP=/(株式会社|有限会社|合同会社|合資会社|合名会社|一般社団法人|\(株\)|\(有\)|㈱|㈲)/g;
+const toHira=x=>String(x||'').normalize('NFKC').replace(CORP,'').replace(/[\s・]/g,'').replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60)).toLowerCase();
+const YOMI={},YTRIED=new Set();
+const yomiOf=b=>toHira(b.yomi||YOMI[(b.vendor||'').trim()]||b.vendor||'');
+const needYomi=nm=>{nm=String(nm||'').trim();return nm&&!YOMI[nm]&&!D.budget.some(x=>x.vendor===nm&&x.yomi)&&/[一-龯々A-Za-z]/.test(nm.normalize('NFKC').replace(CORP,''))};
+async function fillYomi(names){
+  names=[...new Set(names.map(x=>String(x||'').trim()))].filter(nm=>needYomi(nm)&&!YTRIED.has(nm));if(!names.length)return false;
+  names.forEach(nm=>YTRIED.add(nm));
+  try{const j=await api('yomi',{names});const y=j.yomi||{};Object.assign(YOMI,y);
+    const items=D.budget.filter(b=>!b.yomi&&y[(b.vendor||'').trim()]).map(b=>({coll:'budget',rec:Object.assign({},b,{yomi:y[b.vendor.trim()],yomiAuto:true})}));
+    if(items.length){await api('saveMany',{items});items.forEach(it=>{const b=D.budget.find(x=>x.id===it.rec.id);if(b){b.yomi=it.rec.yomi;b.yomiAuto=true}})}
+    return Object.keys(y).length>0}catch(e){console.warn('yomi',e);return false}
+}
 function budList(siteId){
   const s=D.sites.find(x=>x.id===siteId),m=M(s),q0=(V.budQ||'').trim().toLowerCase();
   let L=m.lines.map((b,i)=>Object.assign({},b,{_i:i}));
   if(q0)L=L.filter(b=>[b.vendor,b.yomi,b.work,b.trade].some(x=>String(x||'').toLowerCase().includes(q0)));
   const so=budSort(),col=new Intl.Collator('ja');
+  if(so==='kana'){const miss=m.lines.map(b=>b.vendor).filter(nm=>needYomi(nm)&&!YTRIED.has(String(nm).trim()));if(miss.length)fillYomi(miss).then(ok=>{if(ok&&$('budList'))$('budList').innerHTML=budList(siteId)})}
   if(so==='new')L.sort((a,b)=>(b.created||'').localeCompare(a.created||'')||b._i-a._i);
   else if(so==='kana')L.sort((a,b)=>col.compare(yomiOf(a),yomiOf(b))||a._i-b._i);
   else if(so==='amt')L.sort((a,b)=>budgetAmt(b)-budgetAmt(a)||a._i-b._i);
@@ -583,7 +597,7 @@ function budForm(siteId,id,trade){
   modal(`${mhead(id?'見積を編集':'下請さんの見積を追加')}
   <button class="btn sub" style="margin-top:8px" onclick="budAttach()">📎 見積書PDFを添付（金額を読み取ります）</button><div id="bfFile" class="mut">${b.file?'📎 '+esc(b.file.fileName):''}</div>
   <label>業者名</label><input id="bfV" value="${esc(b.vendor)}" oninput="const o=D.budget.find(x=>x.vendor===this.value.trim()&&x.yomi);if(o&&!$('bfY').value)$('bfY').value=o.yomi">
-  <label>業者名のよみがな（任意・五十音順の並び替えに使います）</label><input id="bfY" placeholder="例：やぎけんそう" value="${esc(b.yomi||'')}">
+  <label>業者名のよみがな（五十音順の並び替えに使います。空欄ならAIが自動で入れます）</label><input id="bfY" placeholder="例：やぎけんそう" value="${esc(b.yomi||'')}">
   <label>工事内容</label><input id="bfW" value="${esc(b.work)}">
   ${tradeOn(D.sites.find(x=>x.id===siteId))&&tradeNames(siteId).length?`<label>工種（うちの見積書のどの項目か）</label><select id="bfTr" onchange="bfUpd()"><option value="">（未設定・PDFを添付するとAIが選びます）</option>${tradeNames(siteId).map(x=>`<option ${b.trade===x?'selected':''}>${esc(x)}</option>`).join('')}</select>`:''}
   <label>見積金額（税抜）</label><input id="bfQ" inputmode="numeric" value="${esc(b.quote)}" oninput="bfUpd()">
@@ -610,8 +624,8 @@ function bfUpd(){
 }
 async function budAttach(){const f=await pickFile();if(!f)return;try{const tn=tradeNames(BF.siteId);const j=await uploadFile(f,true,tn.length?tn:null);if(j.parsed&&j.parsed.trade&&$('bfTr')&&!$('bfTr').value)$('bfTr').value=j.parsed.trade;if($('bfTr')&&!$('bfTr').value)setTimeout(()=>toast('工種をAIで判断できませんでした。工種を選んでください',5000),2600);BF.file=j.file;BF.parsed=j.parsed||null;$('bfFile').textContent='📎 '+j.file.fileName+(j.parsed?'（読取済）':'');if(j.parsed){if(j.parsed.company&&!$('bfV').value)$('bfV').value=j.parsed.company;const a=j.parsed.subtotal??j.parsed.total;if(a!=null)$('bfQ').value=a;if(j.parsed.total)BF.taxIncl=j.parsed.total;bfUpd()}}catch(e){toast(e.message)}}
 async function budSave(){
-  const vn=$('bfV').value.trim();let yo=$('bfY').value.trim();if(!yo){const o=D.budget.find(x=>x.vendor===vn&&x.yomi);if(o)yo=o.yomi}
-  const b=Object.assign(BF,{yomi:yo,trade:$('bfTr')?$('bfTr').value:(BF.trade||''),vendor:$('bfV').value.trim(),work:$('bfW').value.trim(),quote:n($('bfQ').value),fixed:$('bfF').checked,adjusted:$('bfF').checked?'':($('bfA').value===''?'':n($('bfA').value))});
+  const vn=$('bfV').value.trim();let yo=$('bfY').value.trim(),auto=false;if(BF.yomiAuto&&BF.vendor&&BF.vendor!==vn&&yo===BF.yomi)yo='';if(!yo){const o=D.budget.find(x=>x.vendor===vn&&x.yomi);if(o){yo=o.yomi;auto=!!o.yomiAuto}else{if(needYomi(vn))await fillYomi([vn]);if(YOMI[vn]){yo=YOMI[vn];auto=true}}}
+  const b=Object.assign(BF,{yomi:yo,yomiAuto:auto&&!!yo,trade:$('bfTr')?$('bfTr').value:(BF.trade||''),vendor:$('bfV').value.trim(),work:$('bfW').value.trim(),quote:n($('bfQ').value),fixed:$('bfF').checked,adjusted:$('bfF').checked?'':($('bfA').value===''?'':n($('bfA').value))});
   if(!b.created)b.created=today();
   closeModal();await saveRec('budget',b);
 }
