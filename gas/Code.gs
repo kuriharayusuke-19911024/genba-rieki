@@ -265,6 +265,7 @@ function route_(b) {
     return { ok: true };
   }
   if (a === 'upload') return upload_(b, '');
+  if (a === 'yomi') return { yomi: yomi_(b.names) };
   if (a === 'read') {
     const f = DriveApp.getFileById(b.fileId);
     const blob = f.getBlob();
@@ -379,6 +380,32 @@ function readDoc_(b64, mime, trades) {
   if (p.subtotal == null && p.total != null && p.tax != null) p.subtotal = p.total - p.tax;
   if (p.total == null && p.subtotal != null && p.tax != null) p.total = p.subtotal + p.tax;
   return p;
+}
+
+/* 業者名のよみがな（ひらがな）をAIで出す。株式会社などは除いた読み */
+function yomi_(names) {
+  names = (Array.isArray(names) ? names : []).map(function (x) { return String(x || '').trim(); }).filter(function (x, i, a) { return x && a.indexOf(x) === i; }).slice(0, 100);
+  if (!names.length) return {};
+  const key = PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY');
+  if (!key) throw new Error('APIキーが未設定です');
+  const prompt = '次の日本の会社名・人名・屋号それぞれの読みを、ひらがなで答えてください。\n' +
+    '・「株式会社」「有限会社」「合同会社」「(株)」「㈱」などの会社の種類の部分は読みに含めない（例：株式会社エバシ→えばし、奥松板金工業→おくまついたきんこうぎょう）\n' +
+    '・英字はカタカナ読みをひらがなで（例：Sol→そる）。人名は一般的な読み。\n' +
+    '・JSONだけを返す：{"元の名前":"よみ", ...}\n' + JSON.stringify(names);
+  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+    method: 'post', contentType: 'application/json',
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+    payload: JSON.stringify({ model: cfg_().aiModel || DEFAULTS.aiModel, max_tokens: 3000, messages: [{ role: 'user', content: prompt }] }),
+    muteHttpExceptions: true
+  });
+  const j = JSON.parse(res.getContentText());
+  if (res.getResponseCode() !== 200) throw new Error('よみがなエラー: ' + ((j.error && j.error.message) || res.getResponseCode()));
+  const text = (j.content || []).map(function (x) { return x.text || ''; }).join('');
+  const m = text.match(/\{[\s\S]*\}/);
+  if (!m) return {};
+  const p = JSON.parse(m[0]), out = {};
+  names.forEach(function (nm) { const y = p[nm]; if (y && /^[ぁ-ゖーゔ\s・a-zA-Z0-9]+$/.test(String(y).trim())) out[nm] = String(y).trim(); });
+  return out;
 }
 
 /* キーが使えるか、ごく短い呼び出しで確かめる */
